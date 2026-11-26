@@ -1,0 +1,13 @@
+# Dependencies and local databases
+node_modules/
+tasks.db
+tasks.db-*
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Logs and local tooling output
+*.log
+/ru_commands_result.json
