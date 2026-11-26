@@ -70,6 +70,31 @@ class TasksViewModelTest {
         assertEquals("нет сети", viewModel.errorMessage)
     }
 
+    @Test fun failedEditDoesNotMarkStatisticsAsUnloaded() = runTest {
+        val api = object : TasksApi by FakeApi(listOf(TaskDto(1, "Задача", 1))) {
+            override suspend fun deleteTask(id: Int) { throw IOException("не удалено") }
+        }
+        val model = TasksViewModel(api)
+        model.remove(1)
+        assertEquals("не удалено", model.errorMessage)
+        assertNull(model.loadErrorMessage)
+        assertEquals(1, calculateStatistics(model.tasks).completed)
+    }
+
+    @Test fun oldRefreshCannotOverwriteNewerStatistics() = runTest {
+        val first = kotlinx.coroutines.CompletableDeferred<List<TaskDto>>()
+        var calls = 0
+        val api = object : TasksApi by FakeApi() {
+            override suspend fun getTasks(): List<TaskDto> =
+                if (++calls == 1) first.await() else listOf(TaskDto(1, "Задача", 1))
+        }
+        val model = TasksViewModel(api)
+        model.refresh()
+        first.complete(listOf(TaskDto(1, "Задача", 0)))
+        assertEquals(1, calculateStatistics(model.tasks).completed)
+        assertFalse(model.isLoading)
+    }
+
     @Test fun addSendsPostThenReloadsListFromServer() = runTest {
         val api = FakeApi()
         val viewModel = TasksViewModel(api)

@@ -2,6 +2,10 @@ package com.todoapp.android
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,12 +71,54 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val model = ViewModelProvider(this)[TasksViewModel::class.java]
+        val profile = getSharedPreferences("local_profile", MODE_PRIVATE)
+        val session = LocalSession(profile.getString("name", null)) { name ->
+            profile.edit().putString("name", name).apply()
+        }
+        val model by lazy { ViewModelProvider(this)[TasksViewModel::class.java] }
         setContent {
             val isDark = androidx.compose.foundation.isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (isDark) TodoDarkColors else TodoLightColors) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    TasksScreen(
+                    val name = session.name
+                    if (name == null) {
+                        LoginScreen(onSignIn = session::signIn)
+                    } else {
+                        MainScreens(model, name, session::rename, session::signOut)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class Screen(val label: String) {
+    Tasks("Задачи"), Profile("Профиль"), Statistics("Статистика"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainScreens(model: TasksViewModel, name: String, onRename: (String) -> Boolean, onSignOut: () -> Unit) {
+    var screen by rememberSaveable { mutableStateOf(Screen.Tasks) }
+    val screenState = rememberSaveableStateHolder()
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = settingsOpen || screen != Screen.Tasks) {
+        if (settingsOpen) settingsOpen = false else screen = Screen.Tasks
+    }
+    if (settingsOpen) {
+        SettingsScreen(onBack = { settingsOpen = false }, modifier = Modifier.safeDrawingPadding())
+        return
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        PrimaryTabRow(selectedTabIndex = screen.ordinal) {
+            Screen.entries.forEach { tab ->
+                Tab(selected = tab == screen, onClick = { screen = tab }, text = { Text(tab.label) })
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            screenState.SaveableStateProvider(screen.name) {
+                when (screen) {
+                    Screen.Tasks -> TasksScreen(
                         tasks = model.tasks,
                         isLoading = model.isLoading,
                         errorMessage = model.errorMessage,
@@ -79,6 +126,8 @@ class MainActivity : ComponentActivity() {
                         onDoneChange = model::setDone,
                         onDelete = model::remove,
                     )
+                    Screen.Profile -> ProfileScreen(name, onRename, onSignOut, onOpenSettings = { settingsOpen = true })
+                    Screen.Statistics -> StatisticsScreen(model.tasks, model.isLoading, model.loadErrorMessage, model::refresh)
                 }
             }
         }
@@ -158,7 +207,7 @@ private fun TasksScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Ошибка загрузки: $errorMessage",
+                    text = "Ошибка: $errorMessage",
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(12.dp),
                 )
